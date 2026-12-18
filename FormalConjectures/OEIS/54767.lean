@@ -41,6 +41,10 @@ such that $B(m + k) \equiv B(m) \pmod{n}$ for all $m \ge 0$.
 
 namespace OeisA54767
 
+open scoped BigOperators
+open Matrix
+open Polynomial
+
 /-- The Bell numbers modulo $p$. -/
 def b (p n : ℕ) : ℕ := Nat.bell n % p
 
@@ -88,9 +92,229 @@ theorem a_4 : a 4 = 12 := by
   have small : ∀ k : ℕ, k < 12 → 0 < k → v k = v 0 → v (1 + k) ≠ v 1 := by decide +kernel
   exact le_of_not_gt fun hlt => small k hlt hk (by simpa using h 0) (by simpa using h 1)
 
+/- Touchard's congruence modulo 5, via the umbral functional `L`. -/
+
+set_option linter.style.ams_attribute false
+set_option linter.style.category_attribute false
+
+local instance : Fact (Nat.Prime 5) := ⟨by norm_num⟩
+
+private noncomputable def L : (ZMod 5)[X] →ₗ[ZMod 5] ZMod 5 :=
+  Polynomial.lsum fun n => (Nat.bell n : ZMod 5) • LinearMap.id
+
+private theorem L_monomial (n : ℕ) (c : ZMod 5) : L (monomial n c) = (Nat.bell n : ZMod 5) * c := by
+  simp [L, Polynomial.lsum_apply, Polynomial.sum_monomial_index]
+
+private theorem L_X_pow (n : ℕ) : L (X ^ n) = (Nat.bell n : ZMod 5) := by
+  have h := L_monomial n 1
+  rwa [← C_mul_X_pow_eq_monomial, C_1, one_mul, mul_one] at h
+
+private theorem L_X_pow_succ (n : ℕ) : L ((X + 1) ^ n) = (Nat.bell (n + 1) : ZMod 5) := by
+  rw [add_comm, add_pow, map_sum, Nat.bell_succ, ← Nat.range_succ_eq_Iic]
+  push_cast
+  refine Finset.sum_congr rfl fun i hi => ?_
+  have : ((n.choose i : ℕ) : (ZMod 5)[X]) = C (n.choose i : ZMod 5) := by simp
+  rw [one_pow, one_mul, this, mul_comm, ← smul_eq_C_mul, map_smul, L_X_pow]
+  simp
+
+private theorem L_X_mul (f : (ZMod 5)[X]) : L (X * f) = L (f.comp (X + 1)) := by
+  induction f using Polynomial.induction_on' with
+  | add f g hf hg => rw [mul_add, map_add, hf, hg, add_comp, map_add]
+  | monomial n c =>
+    rw [← C_mul_X_pow_eq_monomial, ← smul_eq_C_mul, mul_smul_comm, map_smul, smul_comp, map_smul,
+      X_pow_comp, ← pow_succ', L_X_pow, L_X_pow_succ]
+
+private theorem L_descPochhammer (k : ℕ) :
+    ∀ h : (ZMod 5)[X], L (descPochhammer (ZMod 5) k * h) = L (h.comp (X + (k : (ZMod 5)[X]))) := by
+  induction k with
+  | zero => intro h; simp
+  | succ k ih =>
+    intro h
+    rw [descPochhammer_succ_left, mul_assoc, L_X_mul, mul_comp, comp_assoc]
+    have e1 : (X - 1 : (ZMod 5)[X]).comp (X + 1) = X := by simp
+    have e2 : (X + 1 : (ZMod 5)[X]).comp (X + (k : (ZMod 5)[X])) = X + ((k + 1 : ℕ) : (ZMod 5)[X]) := by
+      simp; ring
+    rw [e1, comp_X, ih, comp_assoc, e2]
+
+private theorem descPochhammer_eq : descPochhammer (ZMod 5) 5 = X ^ 5 - X := by
+  have hdeg : (descPochhammer (ZMod 5) 5).degree = 5 := by
+    rw [degree_eq_natDegree (monic_descPochhammer _ _).ne_zero, descPochhammer_natDegree]
+    rfl
+  have hmon : (X ^ 5 - X : (ZMod 5)[X]).Monic := by
+    refine monic_X_pow_sub ?_
+    simp [degree_X]
+  have hdeg' : (X ^ 5 - X : (ZMod 5)[X]).degree = 5 := by
+    rw [degree_eq_natDegree hmon.ne_zero,
+      FiniteField.X_pow_card_sub_X_natDegree_eq (ZMod 5) (by norm_num : 1 < 5)]
+    rfl
+  refine Polynomial.eq_of_degree_sub_lt_of_eval_finset_eq (Finset.univ : Finset (ZMod 5)) ?_ ?_
+  · rw [Finset.card_univ, ZMod.card]
+    have h := degree_sub_lt_left (hdeg.trans hdeg'.symm) (monic_descPochhammer _ _).ne_zero
+      ((monic_descPochhammer _ _).leadingCoeff.trans hmon.leadingCoeff.symm)
+    rwa [hdeg] at h
+  · intro a _
+    rw [descPochhammer_eval_eq_prod_range]
+    have h0 : ∏ j ∈ Finset.range 5, (a - (j : ZMod 5)) = 0 :=
+      Finset.prod_eq_zero (Finset.mem_range.2 (ZMod.val_lt a)) (by simp)
+    rw [h0]
+    simp
+
+private theorem touchard_mod5 (n : ℕ) :
+    (Nat.bell (n + 5) : ZMod 5) = (Nat.bell n : ZMod 5) + (Nat.bell (n + 1) : ZMod 5) := by
+  have h := L_descPochhammer 5 (X ^ n)
+  rw [descPochhammer_eq, CharP.cast_eq_zero, add_zero, comp_X, sub_mul, map_sub, ← pow_add,
+    ← pow_succ', L_X_pow, L_X_pow, L_X_pow] at h
+  rw [add_comm n 5]
+  linear_combination h
+
+/- Matrix formulation: the companion matrix `T` of the recurrence modulo 5. -/
+
+private def T : Matrix (Fin 5) (Fin 5) (ZMod 5) :=
+  !![0,1,0,0,0;
+     0,0,1,0,0;
+     0,0,0,1,0;
+     0,0,0,0,1;
+     1,1,0,0,0]
+
+private def S (n : ℕ) : Fin 5 → ZMod 5 := fun i => (Nat.bell (n + i.val) : ZMod 5)
+
+private theorem S_succ (n : ℕ) : S (n + 1) = T.mulVec (S n) := by
+  ext i
+  fin_cases i <;>
+    simp [S, T, Matrix.mulVec, dotProduct, touchard_mod5, add_assoc, Fin.sum_univ_five]
+
+private theorem S_add (n k : ℕ) : S (n + k) = (T ^ k).mulVec (S n) := by
+  induction k with
+  | zero => simp
+  | succ k ih =>
+    rw [Nat.add_succ, S_succ, ih, Matrix.mulVec_mulVec, ← pow_succ']
+
+/- Finite kernel checks on powers of `T`. -/
+
+private theorem T_pow_781 : T ^ 781 = (1 : Matrix (Fin 5) (Fin 5) (ZMod 5)) := by
+  decide +kernel
+
+private theorem T_pow_11_ne : T ^ 11 ≠ (1 : Matrix (Fin 5) (Fin 5) (ZMod 5)) := by
+  decide +kernel
+
+private theorem T_pow_71_ne : T ^ 71 ≠ (1 : Matrix (Fin 5) (Fin 5) (ZMod 5)) := by
+  decide +kernel
+
+private theorem T_pow_1_ne : T ^ 1 ≠ (1 : Matrix (Fin 5) (Fin 5) (ZMod 5)) := by
+  decide +kernel
+
+/- Krylov matrix of initial Bell values modulo 5; its columns are `S 0` through `S 4`. -/
+
+private def krylov : Matrix (Fin 5) (Fin 5) (ZMod 5) :=
+  !![1,1,2,0,0;
+     1,2,0,0,2;
+     2,0,0,2,3;
+     0,0,2,3,2;
+     0,2,3,2,0]
+
+private theorem krylov_det_ne_zero : krylov.det ≠ 0 := by
+  decide +kernel
+
+private theorem krylov_col (x j : Fin 5) : krylov x j = S j.val x := by
+  fin_cases x <;> fin_cases j <;> decide +kernel
+
+set_option linter.style.ams_attribute true
+set_option linter.style.category_attribute true
+
 @[category test, AMS 11]
 theorem a_5 : a 5 = 781 := by
-  sorry
+  -- 781 is a positive period
+  have h_period (m : ℕ) : b 5 (m + 781) = b 5 m := by
+    have h := congrArg (fun v => v 0) (S_add m 781)
+    rw [T_pow_781, Matrix.one_mulVec] at h
+    have h' : (Nat.bell (m + 781) : ZMod 5) = (Nat.bell m : ZMod 5) := by
+      simpa [S] using h
+    rw [b, b, ← ZMod.natCast_eq_natCast_iff']
+    exact h'
+
+  have h_pos : 0 < 781 := by norm_num
+
+  refine IsLeast.csInf_eq ⟨⟨h_pos, h_period⟩, ?_⟩
+  rintro k ⟨hk_pos, hk_period⟩
+
+  -- From the period condition, S(m+k) = S(m) for all m
+  have hS_period (m : ℕ) : S (m + k) = S m := by
+    ext i
+    have h := hk_period (m + i.val)
+    simp only [b] at h
+    simp only [S]
+    rw [show m + k + i.val = m + i.val + k by omega]
+    rw [ZMod.natCast_eq_natCast_iff']
+    exact h
+
+  -- Therefore T^k * S(m) = S(m) for all m
+  have hTk_S (m : ℕ) : (T ^ k).mulVec (S m) = S m := by
+    rw [← S_add m k, hS_period m]
+
+  -- The columns of krylov are S(0), S(1), S(2), S(3), S(4),
+  -- so T^k * krylov = krylov (column-wise)
+  have hTk_krylov : (T ^ k) * krylov = krylov := by
+    ext i j
+    have h := congrFun (hTk_S j.val) i
+    simp only [Matrix.mulVec, dotProduct, Fin.sum_univ_five] at h
+    simp only [Matrix.mul_apply, Fin.sum_univ_five, krylov_col]
+    exact h
+
+  -- krylov is invertible (det ≠ 0 in the field ZMod 5)
+  have h_krylov_unit : IsUnit krylov := by
+    rw [Matrix.isUnit_iff_isUnit_det]
+    exact isUnit_iff_ne_zero.mpr krylov_det_ne_zero
+
+  -- Cancel krylov to get T^k = 1
+  have hTk_eq_one : T ^ k = (1 : Matrix (Fin 5) (Fin 5) (ZMod 5)) := by
+    apply h_krylov_unit.mul_right_cancel
+    calc
+      (T ^ k) * krylov = krylov := hTk_krylov
+      _ = 1 * krylov := by simp
+
+  -- Now: T^k = 1 and T^781 = 1, so T^(gcd k 781) = 1
+  by_contra! h_lt
+
+  have h_gcd_eq_one : T ^ (Nat.gcd k 781) = (1 : Matrix (Fin 5) (Fin 5) (ZMod 5)) := by
+    rw [pow_gcd_eq_one]
+    exact ⟨hTk_eq_one, T_pow_781⟩
+
+  -- gcd k 781 divides 781, and gcd k 781 ≤ k < 781
+  have h_gcd_dvd : Nat.gcd k 781 ∣ 781 := Nat.gcd_dvd_right _ _
+  have h_gcd_le_k : Nat.gcd k 781 ≤ k := Nat.gcd_le_left 781 hk_pos
+  have h_gcd_lt_781 : Nat.gcd k 781 < 781 := lt_of_le_of_lt h_gcd_le_k h_lt
+
+  -- The proper divisors of 781 are exactly 1, 11, 71
+  have h_proper_divisors : ((Nat.divisors 781).erase 781 : Finset ℕ) = {1, 11, 71} := by
+    decide +kernel
+
+  have h_gcd_mem_divisors : Nat.gcd k 781 ∈ Nat.divisors 781 :=
+    Nat.mem_divisors.mpr ⟨h_gcd_dvd, by norm_num⟩
+
+  have h_gcd_ne_781 : Nat.gcd k 781 ≠ 781 := by
+    intro h_eq
+    rw [h_eq] at h_gcd_lt_781
+    exact lt_irrefl _ h_gcd_lt_781
+
+  have h_gcd_mem_proper : Nat.gcd k 781 ∈ ((Nat.divisors 781).erase 781 : Finset ℕ) := by
+    apply Finset.mem_erase.mpr
+    exact ⟨h_gcd_ne_781, h_gcd_mem_divisors⟩
+
+  rw [h_proper_divisors] at h_gcd_mem_proper
+
+  -- Now h_gcd_mem_proper : gcd ∈ {1, 11, 71}
+  simp [Finset.mem_insert, Finset.mem_singleton] at h_gcd_mem_proper
+
+  rcases h_gcd_mem_proper with (h | h | h)
+  · -- gcd = 1
+    rw [h] at h_gcd_eq_one
+    exact T_pow_1_ne h_gcd_eq_one
+  · -- gcd = 11
+    rw [h] at h_gcd_eq_one
+    exact T_pow_11_ne h_gcd_eq_one
+  · -- gcd = 71
+    rw [h] at h_gcd_eq_one
+    exact T_pow_71_ne h_gcd_eq_one
 
 /--
 "For p prime, a(p) divides (p^p-1)/(p-1) = A023037(p), with equality at least for p up to 19."
