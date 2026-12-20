@@ -102,8 +102,9 @@ theorem erdos_811.variants.cliques (q : ℕ) (hq : 10 ≤ q) (hq4 : q % 4 = 2 �
   sorry
 
 /-- Axenovich and Clemen [AxCl24] conjectured that no complete graph $K_q$ with $q \ge 4$ has the
-rainbow property. The [Math0 formalization](https://github.com/Foundation-0/math0/blob/fc7d7b24afe9eb287d58930c5f1392d28c93f46f/studies/erdos-811-rainbow-cliques-conjecture/Erdos811CliquesConjecture.lean)
-proves this for every such clique. -/
+rainbow property. [Kenta Kitamura reported a Lean proof in September 2026](https://github.com/google-deepmind/formal-conjectures/issues/956#issuecomment-5674635252).
+The [Math0 formalization](https://github.com/Foundation-0/math0/blob/fc7d7b24afe9eb287d58930c5f1392d28c93f46f/studies/erdos-811-rainbow-cliques-conjecture/Erdos811CliquesConjecture.lean)
+gives a separate proof using an explicit two-layer Fourier construction for large clique sizes. -/
 @[category research solved, AMS 5]
 theorem erdos_811.variants.cliques_conjecture (q : ℕ) (hq : 4 ≤ q) :
     ¬ HasRainbowProperty (⊤ : SimpleGraph (Fin q)) := by
